@@ -1,0 +1,288 @@
+# Demo data for the smoke tests: a small product (Petstore) and a large one (Kubernetes 1.28 Swagger 2.0, 865 operations).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: petstore
+  namespace: default
+  labels:
+    app: petstore
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: petstore
+  template:
+    metadata:
+      labels:
+        app: petstore
+    spec:
+      containers:
+        - name: petstore
+          image: soloio/petstore-example:latest
+          ports:
+            - containerPort: 8080
+              name: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: petstore
+  namespace: default
+  labels:
+    service: petstore
+spec:
+  selector:
+    app: petstore
+  ports:
+    - name: http
+      port: 8080
+      protocol: TCP
+---
+# Serves the Kubernetes spec. The init container downloads it on every start, so a restart doesn't lose it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: apidocs
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: apidocs
+  template:
+    metadata:
+      labels:
+        app: apidocs
+    spec:
+      initContainers:
+        - name: fetch-spec
+          image: curlimages/curl:8.11.1
+          args:
+            - -sfL
+            - -o
+            - /www/k8s-swagger.json
+            - https://raw.githubusercontent.com/kubernetes/kubernetes/release-1.28/api/openapi-spec/swagger.json
+          volumeMounts:
+            - name: www
+              mountPath: /www
+      containers:
+        - name: httpd
+          image: busybox:1.36
+          command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+          ports:
+            - containerPort: 8080
+          volumeMounts:
+            - name: www
+              mountPath: /www
+      volumes:
+        - name: www
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apidocs
+  namespace: default
+spec:
+  selector:
+    app: apidocs
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: portal.gloo.solo.io/v1beta1
+kind: APIDoc
+metadata:
+  name: petstore-schema
+  namespace: default
+spec:
+  openApi:
+    content:
+      fetchUrl: http://petstore.default:8080/swagger.json
+---
+apiVersion: portal.gloo.solo.io/v1beta1
+kind: APIDoc
+metadata:
+  name: kubernetes-schema
+  namespace: default
+spec:
+  openApi:
+    content:
+      fetchUrl: http://apidocs.default:8080/k8s-swagger.json
+---
+apiVersion: portal.gloo.solo.io/v1beta1
+kind: APIProduct
+metadata:
+  name: petstore-product
+  namespace: default
+  labels:
+    app: petstore
+spec:
+  displayInfo:
+    title: Petstore Product
+    description: Petstore Product
+  versions:
+    - name: v1
+      tags:
+        stable: {}
+      apis:
+        - apiDoc:
+            name: petstore-schema
+            namespace: default
+      gatewayConfig:
+        route:
+          inlineRoute:
+            backends:
+              - kube:
+                  name: petstore
+                  namespace: default
+                  port: 8080
+---
+apiVersion: portal.gloo.solo.io/v1beta1
+kind: APIProduct
+metadata:
+  name: kubernetes-reference
+  namespace: default
+  labels:
+    app: reference
+spec:
+  displayInfo:
+    title: Kubernetes API (large doc)
+    description: Kubernetes 1.28 Swagger 2.0 doc (865 operations), for rendering only. Its routes go to petstore, so Try it out returns 404.
+  versions:
+    - name: v1
+      tags:
+        stable: {}
+      apis:
+        - apiDoc:
+            name: kubernetes-schema
+            namespace: default
+      gatewayConfig:
+        route:
+          inlineRoute:
+            backends:
+              - kube:
+                  name: petstore
+                  namespace: default
+                  port: 8080
+---
+apiVersion: portal.gloo.solo.io/v1beta1
+kind: Environment
+metadata:
+  name: dev
+  namespace: default
+spec:
+  displayInfo:
+    displayName: Development
+    description: This environment is meant for developers to deploy and test their APIs.
+  domains:
+    - api.localhost:18080
+    - api.localhost
+  apiProducts:
+    - namespaces:
+        - "*"
+      labels:
+        - key: app
+          operator: In
+          values:
+            - petstore
+            - reference
+      versions:
+        tags:
+          - stable
+      usagePlans:
+        - basic
+  parameters:
+    usagePlans:
+      basic:
+        displayName: Basic plan with API key auth
+        authPolicy:
+          apiKey: {}
+        rateLimit:
+          requestsPerUnit: 20
+          unit: MINUTE
+---
+apiVersion: portal.gloo.solo.io/v1beta1
+kind: Portal
+metadata:
+  name: petstore-portal
+  namespace: default
+spec:
+  displayName: Petstore Portal
+  description: The Gloo Portal for the Petstore API
+  allApisPublicViewable: true
+  domains:
+    - petstore.localhost:18080
+    - petstore.localhost
+  banner:
+    fetchUrl: https://raw.githubusercontent.com/solo-io/gloo/main/docs/content/img/portal/banner.png
+  favicon:
+    fetchUrl: https://raw.githubusercontent.com/solo-io/gloo/main/docs/content/img/portal/favicon.png
+  primaryLogo:
+    fetchUrl: https://raw.githubusercontent.com/solo-io/gloo/main/docs/content/img/portal/primaryLogo.png
+  customStyling: {}
+  staticPages: []
+  publishedEnvironments:
+    - name: dev
+      namespace: default
+---
+apiVersion: portal.gloo.solo.io/v1beta1
+kind: Group
+metadata:
+  name: developers
+  namespace: gloo-portal
+spec:
+  displayName: developers
+  userSelector:
+    matchLabels:
+      groups.portal.gloo.solo.io/gloo-portal.developers: "true"
+  accessLevel:
+    apis:
+      - products:
+          namespaces:
+            - "*"
+          labels:
+            - key: app
+              operator: In
+              values:
+                - petstore
+                - reference
+        environments:
+          namespaces:
+            - "*"
+        usagePlans:
+          - basic
+    portals:
+      - name: petstore-portal
+        namespace: default
+---
+# The password secrets (dev1-password, dev2-password) are created by create-cluster.sh from PORTAL_PW.
+apiVersion: portal.gloo.solo.io/v1beta1
+kind: User
+metadata:
+  name: dev1
+  namespace: gloo-portal
+  labels:
+    groups.portal.gloo.solo.io/gloo-portal.developers: "true"
+spec:
+  username: dev1
+  accessLevel: {}
+  basicAuth:
+    passwordSecretName: dev1-password
+    passwordSecretNamespace: gloo-portal
+    passwordSecretKey: password
+---
+apiVersion: portal.gloo.solo.io/v1beta1
+kind: User
+metadata:
+  name: dev2
+  namespace: gloo-portal
+  labels:
+    groups.portal.gloo.solo.io/gloo-portal.developers: "true"
+spec:
+  username: dev2
+  accessLevel: {}
+  basicAuth:
+    passwordSecretName: dev2-password
+    passwordSecretNamespace: gloo-portal
+    passwordSecretKey: password

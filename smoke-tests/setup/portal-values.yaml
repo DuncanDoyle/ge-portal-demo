@@ -1,0 +1,18 @@
+# Gloo Portal next to Gloo Edge in the gloo-portal namespace, watching the demo data in default.
+glooEdge:
+  enabled: true
+istio:
+  enabled: false
+licenseKey:
+  secretRef:
+    name: license
+    namespace: gloo-portal
+    key: license-key
+watchNamespaces:
+  - gloo-portal
+  - default
+glooPortal:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi

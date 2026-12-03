@@ -1,0 +1,30 @@
+# Small Gloo Edge Enterprise install for a laptop kind cluster. The license secret is created by create-cluster.sh.
+create_license_secret: false
+gloo:
+  gateway:
+    persistProxySpec: false
+  gatewayProxies:
+    gatewayProxy:
+      service:
+        type: ClusterIP
+      podTemplate:
+        resources:
+          requests:
+            cpu: 10m
+            memory: 64Mi
+  gloo:
+    deployment:
+      resources:
+        requests:
+          cpu: 10m
+          memory: 64Mi
+gloo-fed:
+  enabled: false
+  glooFedApiserver:
+    enable: false
+grafana:
+  defaultInstallationEnabled: false
+observability:
+  enabled: false
+prometheus:
+  enabled: false
